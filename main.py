@@ -1,5 +1,4 @@
 import os
-
 import firebase_admin
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,18 +6,14 @@ from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials, firestore
 from pydantic import BaseModel, Field
 
-
 def initialize_firebase():
     if firebase_admin._apps:
         return True
-
     credential_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "serviceAccountKey.json")
     if os.path.exists(credential_path):
         firebase_admin.initialize_app(credentials.Certificate(credential_path))
         return True
-
     return False
-
 
 firebase_ready = initialize_firebase()
 db = firestore.client() if firebase_ready else None
@@ -38,45 +33,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
 class RolePayload(BaseModel):
     role: str = Field(pattern="^(attendee|organizer)$")
     name: str | None = None
 
-
 def verify_authorization(authorization: str) -> str:
     if not firebase_ready:
-        raise HTTPException(
-            status_code=503,
-            detail="Firebase credentials are missing from the backend",
-        )
+        raise HTTPException(status_code=503, detail="Firebase credentials are missing from the backend")
     if not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing authentication token")
-
     try:
         token = authorization.removeprefix("Bearer ").strip()
         return firebase_auth.verify_id_token(token)["uid"]
     except Exception as exc:
         raise HTTPException(status_code=401, detail="Invalid or expired authentication token") from exc
 
-
 @app.get("/")
 def home():
-    return {
-        "message": "Backend is working!",
-        "firebase_ready": firebase_ready,
-    }
+    return {"message": "Backend is working!", "firebase_ready": firebase_ready}
 
-
+# --- TEAMMATE: AUTH ROLE ---
 @app.post("/auth/save-role")
 def save_role(payload: RolePayload, authorization: str = Header(default="")):
     verified_user_id = verify_authorization(authorization)
     db.collection("users").document(verified_user_id).set(
-        {"role": payload.role, "name": payload.name},
-        merge=True,
+        {"role": payload.role, "name": payload.name}, merge=True,
     )
     return {"role": payload.role, "name": payload.name}
-
 
 @app.get("/auth/check-role")
 def check_role(authorization: str = Header(default="")):
@@ -85,7 +68,7 @@ def check_role(authorization: str = Header(default="")):
     role = user_doc.to_dict().get("role", "attendee") if user_doc.exists else "attendee"
     return {"role": role}
 
-
+# --- EVENTS ---
 @app.get("/events")
 def get_events():
     events = []
@@ -95,24 +78,23 @@ def get_events():
         events.append(data)
     return events
 
-
 @app.post("/events")
 def create_event(event: dict):
     doc_ref = db.collection("events").add(event)
     return {"message": "Event created!", "id": doc_ref[1].id}
 
-
+# --- RSVP ---
 @app.post("/rsvp")
 def create_rsvp(rsvp: dict):
     db.collection("rsvps").add(rsvp)
     return {"message": "RSVP saved!"}
-
 
 @app.get("/rsvp/{event_id}")
 def get_rsvps(event_id: str):
     docs = db.collection("rsvps").where("event_id", "==", event_id).stream()
     return [doc.to_dict() for doc in docs]
 
+# --- MEMBER 1: USERS ---
 class UserCreate(BaseModel):
     uid: str
     email: str
@@ -121,12 +103,10 @@ class UserCreate(BaseModel):
 
 @app.post("/api/users", status_code=201)
 def create_user(user: UserCreate):
-    # Save to Firestore if Firebase is ready, else fallback
     data = user.dict()
     if db is not None:
         db.collection("users").document(user.uid).set(data)
     else:
-        # fallback if no serviceAccountKey.json
         if not hasattr(app, "users_fallback"):
             app.users_fallback = {}
         app.users_fallback[user.uid] = data
