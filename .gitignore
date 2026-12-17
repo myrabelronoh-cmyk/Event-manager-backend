@@ -9,3 +9,7 @@ serviceAccountKey.json
 .env
 .venv/
 __pycache__/
+.env
+serviceAccountKey.json
+__pycache__/
+.venv/
