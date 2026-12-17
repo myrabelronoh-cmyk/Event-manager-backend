@@ -1,8 +1,7 @@
-venv/
-.venv/
+.env
 __pycache__/
-
 app.db
 *.py[cod]
-.env
 serviceAccountKey.json
+.venv/
+venv/

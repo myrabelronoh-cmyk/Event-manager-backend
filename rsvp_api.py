@@ -1,32 +1,34 @@
-from datetime import datetime, timezone
-from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
-
+from pydantic import BaseModel, field_validator
+from enum import Enum
+from datetime import datetime, timezone
+from typing import Optional, List
 from app.core.auth import get_current_user
 from app.core.firebase import db
+from app.services.event_service import get_event
 
-router = APIRouter(prefix="/api", tags=["RSVP"])
+router = APIRouter(tags=["rsvps"])
 
-
+class RSVPStatus(str, Enum):
+    GOING = "Going"
+    INTERESTED = "Interested"
 
 class RSVPCreate(BaseModel):
-    event_id: str
-    status: str  
-    event_title: Optional[str] = None
-    event_date: Optional[datetime] = None
-    event_venue: Optional[str] = None
+    status: RSVPStatus
+    event_date: str | None = None
+    @field_validator("event_date")
+    @classmethod
+    def _norm_date(cls, v):
+        if v is None: return v
+        if isinstance(v, datetime): return v.astimezone(timezone.utc).isoformat()
+        if hasattr(v, "to_datetime"): return v.to_datetime().astimezone(timezone.utc).isoformat()
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone(timezone.utc).isoformat()
 
 class RSVPOut(BaseModel):
     event_id: str
     status: str
-    event_title: Optional[str] = None
-    event_date: Optional[datetime] = None
-    event_venue: Optional[str] = None
+    event_date: Optional[str] = None
     user_id: str
-
-class RSVPStatus(BaseModel):
-    status: Optional[str] = None
 
 class SummaryOut(BaseModel):
     upcoming: int
@@ -34,98 +36,83 @@ class SummaryOut(BaseModel):
     interested: int
     next_event: Optional[RSVPOut] = None
 
-class EventCounts(BaseModel):
-    event_id: str
-    attending: int
-    interested: int
+def normalize_event_date(val):
+    if val is None: return None
+    if hasattr(val, "to_datetime"): val = val.to_datetime()
+    if isinstance(val, datetime): return val.astimezone(timezone.utc)
+    return datetime.fromisoformat(str(val).replace("Z", "+00:00")).astimezone(timezone.utc)
 
-class AttendeeOut(BaseModel):
-    user_id: str
-    status: str
-    event_id: str
-
-def _doc_to_rsvp(doc_id, data):
-    return {
-        "event_id": data.get("event_id"),
-        "status": data.get("status"),
-        "event_title": data.get("event_title"),
-        "event_date": data.get("event_date"),
-        "event_venue": data.get("event_venue"),
-        "user_id": data.get("user_id"),
-    }
-
-@router.post("/rsvp", status_code=201)
-def save_rsvp(data: RSVPCreate, user_id: str = Depends(get_current_user)):
-    # 1. Find existing RSVP for this user + event
-    existing = db.collection("rsvps").where("user_id", "==", user_id).where("event_id", "==", data.event_id).stream()
-    for doc in existing:
-        if doc.to_dict().get("status") == data.status:
-            raise HTTPException(status_code=409, detail=f"You already RSVPed as {data.status}")
-        # Update status
-        doc.reference.update({"status": data.status, "event_title": data.event_title, "event_venue": data.event_venue})
-        return {"message": "RSVP updated"}
-    # Create new
-    db.collection("rsvps").add({
-        "user_id": user_id,
-        "event_id": data.event_id,
-        "status": data.status,
-        "event_title": data.event_title,
-        "event_date": data.event_date,
-        "event_venue": data.event_venue,
-        "created_at": datetime.now(timezone.utc),
+@router.post("/events/{event_id}/rsvps")
+def create_rsvp(event_id: str, body: RSVPCreate, uid: str = Depends(get_current_user)):
+    event = get_event(event_id)
+    if not event: raise HTTPException(404, "Event not found")
+    event_date = body.event_date
+    if not event_date:
+        nd = normalize_event_date(event.get("date") or event.get("event_date"))
+        event_date = nd.isoformat() if nd else None
+    db.collection("events").document(event_id).collection("rsvps").document(uid).set({
+        "user_id": uid, "status": body.status.value, "event_date": event_date,
+        "updated_at": datetime.now(timezone.utc).isoformat()
     })
-    return {"message": "RSVP saved"}
+    return {"message": "RSVP saved", "status": body.status.value, "event_date": event_date}
 
-@router.delete("/rsvp/{event_id}")
-def cancel_rsvp(event_id: str, user_id: str = Depends(get_current_user)):
-    docs = db.collection("rsvps").where("user_id", "==", user_id).where("event_id", "==", event_id).stream()
-    for doc in docs:
-        doc.reference.delete()
-    return {"message": "RSVP cancelled"}
+@router.put("/events/{event_id}/rsvps/me")
+def update_my_rsvp(event_id: str, body: RSVPCreate, uid: str = Depends(get_current_user)):
+    event = get_event(event_id)
+    if not event: raise HTTPException(404, "Event not found")
+    data = {"status": body.status.value, "updated_at": datetime.now(timezone.utc).isoformat()}
+    if body.event_date: data["event_date"] = normalize_event_date(body.event_date).isoformat()
+    if event.get("date"): data["event_date"] = normalize_event_date(event.get("date")).isoformat()
+    db.collection("events").document(event_id).collection("rsvps").document(uid).update(data)
+    return {"message": "RSVP updated"}
 
-@router.get("/rsvp/{event_id}", response_model=RSVPStatus)
-def rsvp_status(event_id: str, user_id: str = Depends(get_current_user)):
-    docs = db.collection("rsvps").where("user_id", "==", user_id).where("event_id", "==", event_id).stream()
-    for doc in docs:
-        return {"status": doc.to_dict().get("status")}
-    return {"status": None}
+@router.delete("/events/{event_id}/rsvps/me")
+def delete_my_rsvp(event_id: str, uid: str = Depends(get_current_user)):
+    db.collection("events").document(event_id).collection("rsvps").document(uid).delete()
+    return {"message": "RSVP deleted"}
+
+@router.get("/events/{event_id}/rsvps")
+def list_rsvps(event_id: str, uid: str = Depends(get_current_user)):
+    event = get_event(event_id)
+    if not event: raise HTTPException(404, "Event not found")
+    user_doc = db.collection("users").document(uid).get()
+    is_global_organizer = user_doc.exists and user_doc.to_dict().get("role") == "organizer"
+    is_owner = event.get("organizer_id") == uid
+    docs = db.collection("events").document(event_id).collection("rsvps").stream()
+    all_rsvps = [{"id": d.id, **d.to_dict()} for d in docs]
+    if is_owner or is_global_organizer:
+        return all_rsvps
+    return [r for r in all_rsvps if r.get("user_id") == uid]
+
+@router.get("/events/{event_id}/rsvps/summary")
+def rsvp_summary(event_id: str, uid: str = Depends(get_current_user)):
+    event = get_event(event_id)
+    if not event: raise HTTPException(404, "Event not found")
+    docs = db.collection("events").document(event_id).collection("rsvps").stream()
+    rsvps = [d.to_dict() for d in docs]
+    going = sum(1 for r in rsvps if r.get("status") == "Going")
+    interested = sum(1 for r in rsvps if r.get("status") == "Interested")
+    sorted_rsvps = sorted(rsvps, key=lambda r: normalize_event_date(r.get("event_date")) or datetime.min.replace(tzinfo=timezone.utc))
+    return {"event_id": event_id, "going": going, "interested": interested, "total": len(rsvps), "rsvps": sorted_rsvps}
 
 @router.get("/my-rsvps", response_model=List[RSVPOut])
-def my_rsvps(user_id: str = Depends(get_current_user)):
-    docs = db.collection("rsvps").where("user_id", "==", user_id).stream()
-    out = [_doc_to_rsvp(d.id, d.to_dict()) for d in docs]
-    out.sort(key=lambda x: x.get("event_date") or datetime.max.replace(tzinfo=timezone.utc))
+def my_rsvps(uid: str = Depends(get_current_user)):
+    out = []
+    for ev in db.collection("events").stream():
+        doc = db.collection("events").document(ev.id).collection("rsvps").document(uid).get()
+        if doc.exists:
+            d = doc.to_dict()
+            out.append({"event_id": ev.id, "status": d.get("status"), "event_date": d.get("event_date"), "user_id": uid})
+    out.sort(key=lambda x: normalize_event_date(x.get("event_date")) or datetime.max.replace(tzinfo=timezone.utc))
     return out
 
 @router.get("/my-rsvps/summary", response_model=SummaryOut)
-def my_rsvps_summary(user_id: str = Depends(get_current_user)):
-    docs = db.collection("rsvps").where("user_id", "==", user_id).stream()
-    rsvps = [_doc_to_rsvp(d.id, d.to_dict()) for d in docs]
+def my_rsvps_summary(uid: str = Depends(get_current_user)):
+    rsvps = my_rsvps(uid)
     now = datetime.now(timezone.utc)
-    def _parse(d):
-        v = d.get("event_date")
-        if v and hasattr(v, "to_datetime"):
-            return v.to_datetime().replace(tzinfo=timezone.utc)
-        return v
     going = [r for r in rsvps if r["status"] == "Going" and r.get("event_date")]
-    upcoming = [r for r in going if _parse(r) and _parse(r) >= now]
-    attended = [r for r in going if _parse(r) and _parse(r) < now]
+    upcoming = [r for r in going if normalize_event_date(r.get("event_date")) and normalize_event_date(r.get("event_date")) >= now]
+    attended = [r for r in going if normalize_event_date(r.get("event_date")) and normalize_event_date(r.get("event_date")) < now]
     interested = [r for r in rsvps if r["status"] == "Interested"]
-    next_event = min(upcoming, key=lambda r: _parse(r), default=None)
+    next_event = min(upcoming, key=lambda r: normalize_event_date(r.get("event_date")), default=None)
     return {"upcoming": len(upcoming), "attended": len(attended), "interested": len(interested), "next_event": next_event}
-
-@router.get("/events/{event_id}/counts", response_model=EventCounts)
-def event_counts(event_id: str, user_id: str = Depends(get_current_user)):
-    docs = db.collection("rsvps").where("event_id", "==", event_id).stream()
-    attending = interested = 0
-    for d in docs:
-        if d.to_dict().get("status") == "Going":
-            attending += 1
-        elif d.to_dict().get("status") == "Interested":
-            interested += 1
-    return {"event_id": event_id, "attending": attending, "interested": interested}
-
-@router.get("/events/{event_id}/rsvps", response_model=List[AttendeeOut])
-def event_attendees(event_id: str, user_id: str = Depends(get_current_user)):
-    docs = db.collection("rsvps").where("event_id", "==", event_id).stream()
-    return [{"user_id": d.to_dict().get("user_id"), "status": d.to_dict().get("status"), "event_id": event_id} for d in docs]

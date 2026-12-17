@@ -1,7 +1,8 @@
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from rsvp_api import router as rsvp_router
+from app.routes.auth import router as auth_router
 from app.routes.events import router as event_router
+from rsvp_api import router as rsvp_router
 
 import os
 
@@ -24,7 +25,6 @@ def initialize_firebase():
 firebase_ready = initialize_firebase()
 db = firestore.client() if firebase_ready else None
 
-# POST /api/users, GET /api/users/{uid}, GET /api/users with Firestore
 app = FastAPI(title="Event & Workshop RSVP Manager API")
 
 app.add_middleware(
@@ -42,8 +42,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(rsvp_router)
+app.include_router(auth_router)
 app.include_router(event_router)
+app.include_router(rsvp_router)
 
 class RolePayload(BaseModel):
     role: str = Field(pattern="^(attendee|organizer)$")

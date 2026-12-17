@@ -1,5 +1,4 @@
 from app.core.firebase import db
-
 COL = "events"
 
 def list_events():
@@ -21,6 +20,8 @@ def update_event(event_id: str, data: dict):
     data.pop("created_at", None)
     # Drop None / blank values
     data = {k: v for k, v in data.items() if v is not None}
+    if not data:
+        return get_event(event_id)
     db.collection(COL).document(event_id).update(data)
     return get_event(event_id)
 
