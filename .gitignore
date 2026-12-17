@@ -5,3 +5,7 @@ __pycache__/
 serviceAccountKey.json
 .venv/
 venv/
+serviceAccountKey.json
+.env
+.venv/
+__pycache__/
