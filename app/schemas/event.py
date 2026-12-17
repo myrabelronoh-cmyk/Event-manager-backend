@@ -1,26 +1,38 @@
+from pydantic import BaseModel, field_validator
+from typing import Optional
 
-from datetime import date as Date, time as Time
-
-from pydantic import BaseModel, Field
-
+def _not_blank(v, name: str):
+    if v is None or not str(v).strip():
+        raise ValueError(f"{name} cannot be empty or whitespace-only")
+    return str(v).strip()
 
 class EventCreate(BaseModel):
-    title: str = Field(min_length=3)
+    title: str
     description: str
     category: str
-    date: Date
-    start_time: Time
-    end_time: Time
     venue: str
-    capacity: int = Field(gt=0)
-
+    date: str
+    @field_validator("title")
+    @classmethod
+    def v_title(cls, v): return _not_blank(v, "title")
+    @field_validator("description")
+    @classmethod
+    def v_desc(cls, v): return _not_blank(v, "description")
+    @field_validator("category")
+    @classmethod
+    def v_cat(cls, v): return _not_blank(v, "category")
+    @field_validator("venue")
+    @classmethod
+    def v_venue(cls, v): return _not_blank(v, "venue")
 
 class EventUpdate(BaseModel):
-    title: str | None = Field(default=None, min_length=3)
-    description: str | None = None
-    category: str | None = None
-    date: Date | None = None
-    start_time: Time | None = None
-    end_time: Time | None = None
-    venue: str | None = None
-    capacity: int | None = Field(default=None, gt=0)
+    title: Optional[str] = None
+    description: Optional[str] = None
+    category: Optional[str] = None
+    venue: Optional[str] = None
+    date: Optional[str] = None
+    @field_validator("title", "description", "category", "venue")
+    @classmethod
+    def v_opt(cls, v):
+        if v is None: return v
+        return _not_blank(v, "field")
