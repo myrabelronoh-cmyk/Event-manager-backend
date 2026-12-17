@@ -35,6 +35,7 @@ app.add_middleware(
         "http://localhost:5175",
         "http://localhost:3000",
         "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
         "http://127.0.0.1:3000",
     ],
     allow_credentials=True,
@@ -148,3 +149,4 @@ def list_users():
         docs = db.collection("users").stream()
         return [d.to_dict() for d in docs]
     return list(getattr(app, "users_fallback", {}).values())
+
