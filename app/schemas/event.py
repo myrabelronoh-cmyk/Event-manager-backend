@@ -11,6 +11,7 @@ class EventCreate(BaseModel):
     description: str
     category: str
     venue: str
+    location: Optional[str] = None
     date: str
 
     _v_title = field_validator("title")(lambda v: _not_blank(v, "title"))
@@ -18,10 +19,18 @@ class EventCreate(BaseModel):
     _v_cat = field_validator("category")(lambda v: _not_blank(v, "category"))
     _v_venue = field_validator("venue")(lambda v: _not_blank(v, "venue"))
 
+    @field_validator("location")
+    @classmethod
+    def validate_location(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return _not_blank(value, "location")
+
 class EventUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
     category: Optional[str] = None
     venue: Optional[str] = None
+    location: Optional[str] = None
     date: Optional[str] = None
     

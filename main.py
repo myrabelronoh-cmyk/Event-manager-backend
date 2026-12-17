@@ -1,19 +1,14 @@
-<<<<<<< HEAD
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from rsvp_api import router as rsvp_router
 from app.routes.events import router as event_router
 
-=======
 import os
 
 import firebase_admin
-from fastapi import FastAPI, Header, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from firebase_admin import auth as firebase_auth
 from firebase_admin import credentials, firestore
 from pydantic import BaseModel, Field
-
 
 def initialize_firebase():
     if firebase_admin._apps:
@@ -26,25 +21,22 @@ def initialize_firebase():
 
     return False
 
-
 firebase_ready = initialize_firebase()
 db = firestore.client() if firebase_ready else None
 
->>>>>>> 1fe16a7 ( Add POST /api/users, GET /api/users/{uid}, GET /api/users with Firestore)
+# POST /api/users, GET /api/users/{uid}, GET /api/users with Firestore
 app = FastAPI(title="Event & Workshop RSVP Manager API")
 
 app.add_middleware(
     CORSMiddleware,
-<<<<<<< HEAD
-    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173", "http://127.0.0.1:3000"],
-=======
     allow_origins=[
         "http://localhost:5173",
         "http://localhost:5174",
         "http://localhost:5175",
         "http://localhost:3000",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:3000",
     ],
->>>>>>> 1fe16a7 ( Add POST /api/users, GET /api/users/{uid}, GET /api/users with Firestore)
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -56,7 +48,6 @@ app.include_router(event_router)
 class RolePayload(BaseModel):
     role: str = Field(pattern="^(attendee|organizer)$")
     name: str | None = None
-
 
 def verify_authorization(authorization: str) -> str:
     if not firebase_ready:
@@ -73,17 +64,12 @@ def verify_authorization(authorization: str) -> str:
     except Exception as exc:
         raise HTTPException(status_code=401, detail="Invalid or expired authentication token") from exc
 
-
 @app.get("/")
 def home():
-<<<<<<< HEAD
-    return {"message": "Backend is working!"}
-=======
     return {
         "message": "Backend is working!",
         "firebase_ready": firebase_ready,
     }
-
 
 @app.post("/auth/save-role")
 def save_role(payload: RolePayload, authorization: str = Header(default="")):
@@ -94,14 +80,12 @@ def save_role(payload: RolePayload, authorization: str = Header(default="")):
     )
     return {"role": payload.role, "name": payload.name}
 
-
 @app.get("/auth/check-role")
 def check_role(authorization: str = Header(default="")):
     uid = verify_authorization(authorization)
     user_doc = db.collection("users").document(uid).get()
     role = user_doc.to_dict().get("role", "attendee") if user_doc.exists else "attendee"
     return {"role": role}
-
 
 @app.get("/events")
 def get_events():
@@ -112,18 +96,15 @@ def get_events():
         events.append(data)
     return events
 
-
 @app.post("/events")
 def create_event(event: dict):
     doc_ref = db.collection("events").add(event)
     return {"message": "Event created!", "id": doc_ref[1].id}
 
-
 @app.post("/rsvp")
 def create_rsvp(rsvp: dict):
     db.collection("rsvps").add(rsvp)
     return {"message": "RSVP saved!"}
-
 
 @app.get("/rsvp/{event_id}")
 def get_rsvps(event_id: str):
@@ -138,12 +119,10 @@ class UserCreate(BaseModel):
 
 @app.post("/api/users", status_code=201)
 def create_user(user: UserCreate):
-    # Save to Firestore if Firebase is ready, else fallback
     data = user.dict()
     if db is not None:
         db.collection("users").document(user.uid).set(data)
     else:
-        # fallback if no serviceAccountKey.json
         if not hasattr(app, "users_fallback"):
             app.users_fallback = {}
         app.users_fallback[user.uid] = data
@@ -168,4 +147,3 @@ def list_users():
         docs = db.collection("users").stream()
         return [d.to_dict() for d in docs]
     return list(getattr(app, "users_fallback", {}).values())
->>>>>>> 1fe16a7 ( Add POST /api/users, GET /api/users/{uid}, GET /api/users with Firestore)
