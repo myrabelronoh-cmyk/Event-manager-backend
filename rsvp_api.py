@@ -123,10 +123,21 @@ def event_counts(
 
 @router.get("/events/{event_id}/rsvps", response_model=List[AttendeeOut])
 def event_attendees(
+    event_id: str,@router.get("/events/{event_id}/rsvps", response_model=List[AttendeeOut])
+def event_attendees(
     event_id: str,
     user_id: str = Depends(get_current_user_id),
     db: Session = Depends(get_db),
 ):
-    """Everyone who RSVPed to an event (AttendeeList).
-    TODO: restrict to organizers once Member 1's roles are ready."""
-    return db.query(RSVP).filter_by(event_id=event_id).all()
+    @router.get("/events/{event_id}/rsvps", response_model=List[AttendeeOut])
+def event_attendees(
+    event_id: str,
+    user_id: str = Depends(get_current_user_id),
+    db: Session = Depends(get_db),
+):
+    """List attendees for one event."""
+    rsvps = db.query(RSVP).filter_by(event_id=event_id).all()
+    return [
+        {"user_id": r.user_id, "status": r.status, "event_id": r.event_id}
+        for r in rsvps
+    ]
