@@ -13,3 +13,10 @@ __pycache__/
 serviceAccountKey.json
 __pycache__/
 .venv/
+
+# Local test and backup files
+.coverage
+*.backup
+
+# Firebase service account credentials
+serviceAccountKey*.json
