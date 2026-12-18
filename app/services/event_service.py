@@ -53,13 +53,18 @@ def list_events():
 
 
 def get_event(event_id: str):
+    """Retrieve an event unless it is missing or being deleted."""
     doc = db.collection(COL).document(event_id).get()
-    return {"id": doc.id, **doc.to_dict()} if doc.exists else None
 
-def create_event(data: dict, organizer_id: str):
-    data["organizer_id"] = organizer_id
-    _, ref = db.collection(COL).add(data)
-    return {"id": ref.id, **data}
+    if not doc.exists:
+        return None
+
+    event = doc.to_dict()
+
+    if event.get("deleting") is True:
+        return None
+
+    return {"id": doc.id, **event}
 
 def update_event(event_id: str, data: dict):
     # Prevent updates to protected fields

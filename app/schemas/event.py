@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class EventCreate(BaseModel):
-    title: str
+    title: str = Field(min_length=3)
     description: str
     category: str
     date: Date
