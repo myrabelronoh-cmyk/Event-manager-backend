@@ -165,7 +165,7 @@ def create_rsvp(
             "created_at": datetime.now(timezone.utc).isoformat()
         }
 
-        rsvp_ref.set(rsvp_data)
+        transaction.set(rsvp_ref, rsvp_data)
 
         return {
             "event_id": event_id,
