@@ -1,12 +1,10 @@
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from firebase_admin import auth as firebase_auth
-
 from app.core.firebase import db
 
 
 security = HTTPBearer(auto_error=False)
-
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security)
@@ -20,6 +18,18 @@ def get_current_user(
         )
 
     try:
+        decoded = firebase_auth.verify_id_token(creds.credentials)
+        return decoded["uid"]
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+def require_organizer(uid: str = Depends(get_current_user)):
+    if db is None:
+        raise HTTPException(status_code=503, detail="Firestore not available")
+    doc = db.collection("users").document(uid).get()
+    if not doc.exists or doc.to_dict().get("role") != "organizer":
+        raise HTTPException(status_code=403, detail="Organizer only")
+    return uid
         decoded_token = firebase_auth.verify_id_token(
             credentials.credentials
         )

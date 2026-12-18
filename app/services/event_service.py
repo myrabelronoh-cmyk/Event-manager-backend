@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timezone
 from google.cloud import firestore
 
 from app.core.firebase import db
+COL = "events"
 
 
 def prepare_event_data(event_data: dict):
@@ -52,6 +53,28 @@ def list_events():
 
 
 def get_event(event_id: str):
+    doc = db.collection(COL).document(event_id).get()
+    return {"id": doc.id, **doc.to_dict()} if doc.exists else None
+
+def create_event(data: dict, organizer_id: str):
+    data["organizer_id"] = organizer_id
+    _, ref = db.collection(COL).add(data)
+    return {"id": ref.id, **data}
+
+def update_event(event_id: str, data: dict):
+    # Prevent updates to protected fields
+    data.pop("organizer_id", None)
+    data.pop("created_at", None)
+    # Drop None / blank values
+    data = {k: v for k, v in data.items() if v is not None}
+    if not data:
+        return get_event(event_id)
+    db.collection(COL).document(event_id).update(data)
+    return get_event(event_id)
+
+def delete_event(event_id: str):
+    db.collection(COL).document(event_id).delete()
+    return True
     """Retrieve an event unless it is missing or being deleted."""
 
     doc = db.collection("events").document(event_id).get()
@@ -141,10 +164,10 @@ def update_event_transaction(
 def update_event(event_id: str, event_data: dict, organizer_id: str):
     """Update an event only if the organizer owns it and its data is valid."""
 
-    # Work with a copy so the caller's dictionary is not modified.
+   
     updates = dict(event_data)
 
-    # Ownership and creation timestamps must never be changed through updates.
+  
     updates.pop("organizer_id", None)
     updates.pop("created_at", None)
 
@@ -179,7 +202,6 @@ def mark_event_for_deletion(
     if event_data.get("organizer_id") != organizer_id:
         return "forbidden"
 
-    # An already-marked event can still be deleted again.
     if event_data.get("deleting") is not True:
         transaction.update(
             doc_ref,
@@ -203,8 +225,6 @@ def delete_event(event_id: str, organizer_id: str):
 
     if deletion_status != "ready":
         return deletion_status
-
-    # Recursive deletion also removes documents in the RSVP subcollection.
     db.recursive_delete(doc_ref)
 
     return "deleted"
