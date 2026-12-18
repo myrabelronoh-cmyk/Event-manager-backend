@@ -1,10 +1,19 @@
-
 from datetime import date, datetime, time, timezone
 
+from fastapi import HTTPException, status
 from google.cloud import firestore
 
 from app.core.firebase import db
+
 COL = "events"
+
+
+def _require_db():
+    if db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Firestore is not connected",
+        )
 
 
 def prepare_event_data(event_data: dict):
@@ -22,26 +31,28 @@ def prepare_event_data(event_data: dict):
 
 def create_event(event_data: dict, organizer_id: str):
     """Create a new event owned by the authenticated organizer."""
+    _require_db()
 
-    event_data = prepare_event_data(event_data)
+    prepared = prepare_event_data(event_data)
+    prepared["organizer_id"] = organizer_id
+    prepared["created_at"] = datetime.now(timezone.utc)
 
-    event_data["organizer_id"] = organizer_id
-    event_data["created_at"] = datetime.now(timezone.utc)
-
-    doc_ref = db.collection("events").document()
-    doc_ref.set(event_data)
+    doc_ref = db.collection(COL).document()
+    doc_ref.set(prepared)
 
     return doc_ref.id
 
 
 def list_events():
     """Return events that are not being deleted."""
+    if db is None:
+        return []
 
-    docs = db.collection("events").stream()
+    docs = db.collection(COL).stream()
     events = []
 
     for doc in docs:
-        event = doc.to_dict()
+        event = doc.to_dict() or {}
 
         if event.get("deleting") is True:
             continue
@@ -54,47 +65,20 @@ def list_events():
 
 def get_event(event_id: str):
     """Retrieve an event unless it is missing or being deleted."""
+    if db is None:
+        return None
+
     doc = db.collection(COL).document(event_id).get()
 
     if not doc.exists:
         return None
 
-    event = doc.to_dict()
+    event = doc.to_dict() or {}
 
     if event.get("deleting") is True:
         return None
 
     return {"id": doc.id, **event}
-
-def update_event(event_id: str, data: dict):
-    # Prevent updates to protected fields
-    data.pop("organizer_id", None)
-    data.pop("created_at", None)
-    # Drop None / blank values
-    data = {k: v for k, v in data.items() if v is not None}
-    if not data:
-        return get_event(event_id)
-    db.collection(COL).document(event_id).update(data)
-    return get_event(event_id)
-
-def delete_event(event_id: str):
-    db.collection(COL).document(event_id).delete()
-    return True
-    """Retrieve an event unless it is missing or being deleted."""
-
-    doc = db.collection("events").document(event_id).get()
-
-    if not doc.exists:
-        return None
-
-    event = doc.to_dict()
-
-    if event.get("deleting") is True:
-        return None
-
-    event["id"] = doc.id
-
-    return event
 
 
 @firestore.transactional
@@ -102,16 +86,15 @@ def update_event_transaction(
     transaction,
     doc_ref,
     event_data,
-    organizer_id
+    organizer_id,
 ):
     """Update an event while protecting ownership, times and RSVP capacity."""
-
     doc = doc_ref.get(transaction=transaction)
 
     if not doc.exists:
         return "not_found"
 
-    current_event = doc.to_dict()
+    current_event = doc.to_dict() or {}
 
     if current_event.get("organizer_id") != organizer_id:
         return "forbidden"
@@ -120,14 +103,8 @@ def update_event_transaction(
         return "deleting"
 
     # Validate the combined times, including unchanged existing values.
-    start_time = event_data.get(
-        "start_time",
-        current_event.get("start_time")
-    )
-    end_time = event_data.get(
-        "end_time",
-        current_event.get("end_time")
-    )
+    start_time = event_data.get("start_time", current_event.get("start_time"))
+    end_time = event_data.get("end_time", current_event.get("end_time"))
 
     if start_time is not None and end_time is not None:
         try:
@@ -139,20 +116,13 @@ def update_event_transaction(
 
             if end_time <= start_time:
                 return "invalid_time_range"
-
         except (ValueError, TypeError):
             return "invalid_time_range"
 
     # Prevent capacity from dropping below existing Going RSVPs.
     if "capacity" in event_data:
         rsvp_collection = doc_ref.collection("rsvps")
-
-        going_query = rsvp_collection.where(
-            "status",
-            "==",
-            "Going"
-        )
-
+        going_query = rsvp_collection.where("status", "==", "Going")
         going_rsvps = list(transaction.get(going_query))
         going_count = len(going_rsvps)
 
@@ -162,30 +132,35 @@ def update_event_transaction(
         event_data["going_count"] = going_count
 
     transaction.update(doc_ref, event_data)
-
     return "updated"
 
 
 def update_event(event_id: str, event_data: dict, organizer_id: str):
     """Update an event only if the organizer owns it and its data is valid."""
+    _require_db()
 
-   
     updates = dict(event_data)
-
-  
     updates.pop("organizer_id", None)
     updates.pop("created_at", None)
-
+    updates = {k: v for k, v in updates.items() if v is not None}
     updates = prepare_event_data(updates)
 
-    doc_ref = db.collection("events").document(event_id)
+    if not updates:
+        current = get_event(event_id)
+        if current is None:
+            return "not_found"
+        if current.get("organizer_id") != organizer_id:
+            return "forbidden"
+        return "updated"
+
+    doc_ref = db.collection(COL).document(event_id)
     transaction = db.transaction()
 
     return update_event_transaction(
         transaction,
         doc_ref,
         updates,
-        organizer_id
+        organizer_id,
     )
 
 
@@ -193,43 +168,40 @@ def update_event(event_id: str, event_data: dict, organizer_id: str):
 def mark_event_for_deletion(
     transaction,
     doc_ref,
-    organizer_id
+    organizer_id,
 ):
     """Mark an event for deletion after verifying its owner."""
-
     doc = doc_ref.get(transaction=transaction)
 
     if not doc.exists:
         return "not_found"
 
-    event_data = doc.to_dict()
+    event_data = doc.to_dict() or {}
 
     if event_data.get("organizer_id") != organizer_id:
         return "forbidden"
 
     if event_data.get("deleting") is not True:
-        transaction.update(
-            doc_ref,
-            {"deleting": True}
-        )
+        transaction.update(doc_ref, {"deleting": True})
 
     return "ready"
 
 
 def delete_event(event_id: str, organizer_id: str):
     """Safely delete an event and all its RSVP subcollection records."""
+    _require_db()
 
-    doc_ref = db.collection("events").document(event_id)
+    doc_ref = db.collection(COL).document(event_id)
     transaction = db.transaction()
 
     deletion_status = mark_event_for_deletion(
         transaction,
         doc_ref,
-        organizer_id
+        organizer_id,
     )
 
     if deletion_status != "ready":
         return deletion_status
-    db.recursive_delete(doc_ref)
 
+    db.recursive_delete(doc_ref)
     return "deleted"
